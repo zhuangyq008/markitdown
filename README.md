@@ -9,11 +9,11 @@
 
 MarkItDown is a utility for converting various files to Markdown (e.g., for indexing, text analysis, etc).
 It supports:
-- PDF
+- PDF (with multimodal processing - text extraction and image analysis)
 - PowerPoint
 - Word
 - Excel
-- Images (EXIF metadata and OCR)
+- Images (EXIF metadata, OCR, and content analysis)
 - Audio (EXIF metadata and speech transcription)
 - HTML
 - Text-based formats (CSV, JSON, XML)
@@ -32,18 +32,22 @@ pip install -e packages/markitdown
 
 ### Command-Line
 
+Basic usage:
 ```bash
 markitdown path-to-file.pdf > document.md
 ```
 
-Or use `-o` to specify the output file:
+With multimodal processing and image analysis:
+```bash
+markitdown path-to-file.pdf --save-images --llm-provider bedrock -o document.md
+```
 
+Or use `-o` to specify the output file:
 ```bash
 markitdown path-to-file.pdf -o document.md
 ```
 
 You can also pipe content:
-
 ```bash
 cat path-to-file.pdf | markitdown
 ```
@@ -74,6 +78,26 @@ markitdown path-to-file.pdf -o document.md -d -e "<document_intelligence_endpoin
 
 More information about how to set up an Azure Document Intelligence Resource can be found [here](https://learn.microsoft.com/en-us/azure/ai-services/document-intelligence/how-to-guides/create-document-intelligence-resource?view=doc-intel-4.0.0)
 
+### Amazon Bedrock Support
+
+MarkItDown supports image analysis and description generation using Amazon Bedrock. To use this feature:
+
+1. Configure AWS credentials using environment variables:
+```bash
+export AWS_ACCESS_KEY_ID=your_access_key
+export AWS_SECRET_ACCESS_KEY=your_secret_key
+export AWS_REGION=your_region
+```
+
+2. Use Bedrock for image analysis:
+```bash
+markitdown image.jpg --llm-provider bedrock -o output.md
+```
+
+For PDF files with images:
+```bash
+markitdown document.pdf --llm-provider bedrock --save-images -o output.md
+```
 
 ### Python API
 
@@ -97,15 +121,27 @@ result = md.convert("test.pdf")
 print(result.text_content)
 ```
 
-To use Large Language Models for image descriptions, provide `llm_client` and `llm_model`:
-
+Using OpenAI for image descriptions:
 ```python
 from markitdown import MarkItDown
 from openai import OpenAI
 
 client = OpenAI()
-md = MarkItDown(llm_client=client, llm_model="gpt-4o")
+md = MarkItDown(llm_client=client, llm_model="gpt-4v")
 result = md.convert("example.jpg")
+print(result.text_content)
+```
+
+Using Amazon Bedrock for image analysis:
+```python
+from markitdown import MarkItDown
+
+md = MarkItDown(
+    llm_provider="bedrock",
+    save_images=True,
+    output_dir="./output"
+)
+result = md.convert("document.pdf")  # Works with PDFs, images, and other visual content
 print(result.text_content)
 ```
 

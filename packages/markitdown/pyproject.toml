@@ -34,6 +34,7 @@ dependencies = [
   "openpyxl",
   "xlrd",
   "pdfminer.six",
+  "Pillow",
   "puremagic",
   "pydub",
   "olefile",
@@ -43,7 +44,8 @@ dependencies = [
   "charset-normalizer",
   "openai",
   "azure-ai-documentintelligence",
-  "azure-identity"
+  "azure-identity",
+  "boto3"
 ]
 
 [project.urls]

@@ -1,7 +1,9 @@
 import base64
+import json
 import pptx
 import re
 import html
+import boto3
 
 from typing import Union
 
@@ -12,41 +14,89 @@ from ._html_converter import HtmlConverter
 class PptxConverter(HtmlConverter):
     """
     Converts PPTX files to Markdown. Supports heading, tables and images with alt text.
+    Uses AWS Bedrock's nova-lite-v1 model for image description.
+    Uses default AWS credentials and region configuration.
     """
 
     def __init__(
         self, priority: float = DocumentConverter.PRIORITY_SPECIFIC_FILE_FORMAT
     ):
         super().__init__(priority=priority)
+        self._bedrock_client = None
+
+    def _init_bedrock_client(self):
+        if self._bedrock_client is None:
+            self._bedrock_client = boto3.client('bedrock-runtime')
+        return self._bedrock_client
 
     def _get_llm_description(
-        self, llm_client, llm_model, image_blob, content_type, prompt=None
+        self, image_blob, content_type, prompt=None
     ):
         if prompt is None or prompt.strip() == "":
             prompt = "Write a detailed alt text for this image with less than 50 words."
 
-        image_base64 = base64.b64encode(image_blob).decode("utf-8")
-        data_uri = f"data:{content_type};base64,{image_base64}"
+        # Encode image
+        base64_string = base64.b64encode(image_blob).decode("utf-8")
+        
+        # Determine format from content type
+        image_format = content_type.split('/')[-1]
+        if image_format in ['jpg', 'jpeg']:
+            image_format = 'jpeg'
 
-        messages = [
+        # Define system prompt
+        system_list = [
+            {
+                "text": "You are an expert at analyzing and describing images in detail."
+            }
+        ]
+
+        # Define user message with image and prompt
+        message_list = [
             {
                 "role": "user",
                 "content": [
                     {
-                        "type": "image_url",
-                        "image_url": {
-                            "url": data_uri,
-                        },
+                        "image": {
+                            "format": image_format,
+                            "source": {"bytes": base64_string},
+                        }
                     },
-                    {"type": "text", "text": prompt},
+                    {
+                        "text": prompt
+                    }
                 ],
             }
         ]
 
-        response = llm_client.chat.completions.create(
-            model=llm_model, messages=messages
-        )
-        return response.choices[0].message.content
+        # Configure inference parameters
+        inference_config = {
+            "maxTokens": 1000,
+            "topP": 0.1,
+            "topK": 20,
+            "temperature": 0.3
+        }
+
+        # Prepare request body
+        request_body = {
+            "schemaVersion": "messages-v1",
+            "messages": message_list,
+            "system": system_list,
+            "inferenceConfig": inference_config,
+        }
+
+        try:
+            bedrock_client = self._init_bedrock_client()
+            response = bedrock_client.invoke_model(
+                modelId='us.amazon.nova-lite-v1:0',
+                body=json.dumps(request_body)
+            )
+            
+            # Parse response
+            response_body = json.loads(response['body'].read())
+            return response_body["output"]["message"]["content"][0]["text"]
+        except Exception as e:
+            print(f"Error calling Bedrock: {str(e)}")
+            return None
 
     def convert(self, local_path, **kwargs) -> Union[None, DocumentConverterResult]:
         # Bail if not a PPTX
@@ -67,26 +117,16 @@ class PptxConverter(HtmlConverter):
             for shape in slide.shapes:
                 # Pictures
                 if self._is_picture(shape):
-                    # https://github.com/scanny/python-pptx/pull/512#issuecomment-1713100069
-
                     llm_description = None
                     alt_text = None
 
-                    llm_client = kwargs.get("llm_client")
-                    llm_model = kwargs.get("llm_model")
-                    if llm_client is not None and llm_model is not None:
-                        try:
-                            llm_description = self._get_llm_description(
-                                llm_client,
-                                llm_model,
-                                shape.image.blob,
-                                shape.image.content_type,
-                            )
-                        except Exception:
-                            # Unable to describe with LLM
-                            pass
-
-                    if not llm_description:
+                    try:
+                        llm_description = self._get_llm_description(
+                            shape.image.blob,
+                            shape.image.content_type,
+                        )
+                    except Exception:
+                        # Unable to describe with Bedrock
                         try:
                             alt_text = shape._element._nvXxPr.cNvPr.attrib.get(
                                 "descr", ""
